@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>GSTV Kol</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+body{margin:0;background:#0b0b1a;color:#fff;font:bold 22px sans-serif;height:100vh;display:flex;flex-direction:column}
+#top{padding:12px;text-align:center;font-size:20px}
+#m{flex:1;display:flex;flex-direction:column;gap:12px;padding:12px}
+button,input{font:inherit;color:#fff;border:0;border-radius:18px;padding:18px}
+button{flex:1;background:#2c3e90}
+button:active{filter:brightness(1.6)}
+button:disabled{opacity:.4}
+input{background:#222;text-align:center;flex:none}
+</style></head><body>
+<div id="top">GSTV Kol</div><div id="m"></div>
+<script>
+const OC=['#c0392b','#2980b9','#27ae60','#d68910'];
+let me=-1,S=null,ws,last='',mine=-1,lastQ=-1,name=localStorage.getItem('gn')||'';
+const $=id=>document.getElementById(id);
+function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function con(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+  ws.onopen=()=>{if(name)send({t:'join',n:name})};
+  ws.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.you!==undefined){me=m.you;render()}
+    else if(m.full){last='';$('m').innerHTML='<p style="text-align:center">Oda dolu (en fazla 4 oyuncu)</p>'}
+    else if(m.m){S=m;render()}
+  };
+  ws.onclose=()=>{me=-1;setTimeout(con,1500)};
+}
+con();
+function go(){name=$('nm').value.trim()||'Oyuncu';localStorage.setItem('gn',name);send({t:'join',n:name});render()}
+function pk(i){send({t:'pick',g:i})}
+function an(i){mine=i;send({t:'a',v:i})}
+function dr(i){send({t:'d',v:i})}
+function st(v){send({t:'s',v:v})}
+function tp(){send({t:'tap'});if(navigator.vibrate)navigator.vibrate(15)}
+function mn(){send({t:'menu'})}
+function render(){
+  let h='';
+  if(!name){h='<input id="nm" placeholder="Adın" maxlength="12"><button onclick="go()">Katıl</button>'}
+  else if(me<0||!S){h='<p style="text-align:center">Bağlanıyor...</p>'}
+  else{
+    const g=S.g;
+    $('top').textContent=S.pl[me]?S.pl[me].n+' • '+S.pl[me].s:'GSTV';
+    if(S.m==='menu'){
+      h=g.list.map((n,i)=>'<button onclick="pk('+i+')">'+n+'</button>').join('');
+    }else if(S.m==='quiz'){
+      if(g.i!==lastQ){lastQ=g.i;mine=-1}
+      const done=g.an[me];
+      h='<div style="text-align:center">'+(g.ph==='rev'?(mine===g.ok?'Doğru! 🎉':'Sıradaki soru...'):(done?'Cevap alındı ✔':g.q))+'</div>';
+      h+=[0,1,2,3].map(i=>'<button style="background:'+OC[i]+';'+(done&&mine!==i?'opacity:.35':'')+'" '+(done||g.ph==='rev'?'disabled':'')+' onclick="an('+i+')">'+'ABCD'[i]+'<br><small>'+g.opts[i]+'</small></button>').join('');
+    }else if(S.m==='pen'){
+      const sh=g.sh===me,kp=g.kp===me;
+      if(g.ph==='res')h='<p style="text-align:center;font-size:34px">'+(g.goal?'GOL!':'KURTARDI!')+'</p>';
+      else if(sh||kp){
+        const dn=sh?g.cs:g.ck;
+        h='<div style="text-align:center">'+(sh?'ŞUT ÇEK! Nereye?':'KALECİ! Nereye atlarsın?')+'</div>';
+        h+=dn?'<p style="text-align:center">Seçildi ✔</p>':['◀ SOL','▲ ORTA','SAĞ ▶'].map((n,i)=>'<button onclick="dr('+i+')">'+n+'</button>').join('');
+      }else h='<p style="text-align:center">İzle... Şut '+(g.k+1)+'/'+g.tot+'</p>';
+    }else if(S.m==='car'){
+      h='<div style="display:flex;gap:12px;flex:1"><button style="background:#c0392b;font-size:48px" onpointerdown="st(-1)" onpointerup="st(0)" onpointercancel="st(0)" onpointerleave="st(0)" oncontextmenu="return false">◀</button><button style="background:#2980b9;font-size:48px" onpointerdown="st(1)" onpointerup="st(0)" onpointercancel="st(0)" onpointerleave="st(0)" oncontextmenu="return false">▶</button></div>';
+    }else if(S.m==='tap'){
+      h='<button style="font-size:50px;background:#27ae60" onpointerdown="tp()">TIK TIK!</button>';
+    }else if(S.m==='res'){
+      h='<p style="text-align:center;font-size:34px">+'+(g.sc[me]||0)+' puan</p><button onclick="mn()">Menüye dön</button>';
+    }
+  }
+  if(h!==last){last=h;$('m').innerHTML=h}
+}
+render();
+</script></body></html>

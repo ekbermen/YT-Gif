@@ -1,0 +1,93 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GSTV TV</title></head>
+<body style="margin:0;background:#0b0b1a;overflow:hidden"><canvas id="c" width="1280" height="720" style="width:100vw;height:100vh;display:block"></canvas>
+<script>
+const x=document.getElementById('c').getContext('2d');
+const C=['#ff4d4d','#4da6ff','#4dff88','#ffd24d'],OC=['#c0392b','#2980b9','#27ae60','#d68910'];
+let S=null,TR=null;
+function con(){
+  const w=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+  w.onopen=()=>w.send(JSON.stringify({t:'tv'}));
+  w.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='tr')TR=m.tr;else if(m.m)S=m};
+  w.onclose=()=>setTimeout(con,1500);
+}
+con();
+function T(t,px,py,sz,col,al){x.font='bold '+sz+'px sans-serif';x.fillStyle=col||'#fff';x.textAlign=al||'center';x.fillText(t,px,py)}
+function B(px,py,w,h,col){x.fillStyle=col;x.fillRect(px,py,w,h)}
+function nm(s){return S.pl[s]?S.pl[s].n:'?'}
+function draw(){
+  x.globalAlpha=1;B(0,0,1280,720,'#0b0b1a');
+  if(!S){T('Bağlanıyor...',640,360,50);return}
+  const g=S.g;
+  for(let i=0;i<4;i++){
+    const p=S.pl[i],bx=20+i*312;
+    B(bx,10,296,56,p?p.c:'#222');
+    T(p?p.n+'  '+p.s:'boş',bx+148,48,28,p?'#000':'#666');
+    if(S.m==='quiz'&&g.an&&g.an[i])T('✔',bx+270,48,30,'#000');
+  }
+  if(S.m==='menu'){
+    T('GSTV',640,200,120);
+    g.list.forEach((n,i)=>{const bx=60+(i%2)*600,by=250+Math.floor(i/2)*150;B(bx,by,560,130,'#222a55');T((i+1)+'. '+n,bx+280,by+82,44)});
+    T('Telefondan aç: '+location.host+'/kol',640,610,36,'#8f8');
+    T(S.pl.some(p=>p)?'Oyunu telefondan seç':'Oyuncu bekleniyor...',640,670,30,'#aaa');
+  }else if(S.m==='quiz'){
+    T('Soru '+(g.i+1)+'/'+g.tot,140,120,30,'#aaa');
+    T(Math.ceil(g.left),1200,130,70,'#fd0');
+    T(g.q,640,210,40);
+    g.opts.forEach((o,i)=>{
+      const bx=60+(i%2)*600,by=260+Math.floor(i/2)*190;
+      x.globalAlpha=(g.ok>=0&&g.ok!==i)?.3:1;
+      B(bx,by,560,160,OC[i]);
+      if(g.ok===i){x.lineWidth=8;x.strokeStyle='#fff';x.strokeRect(bx,by,560,160)}
+      T('ABCD'[i]+': '+o,bx+280,by+95,38);
+      x.globalAlpha=1;
+    });
+  }else if(S.m==='pen'){
+    const rev=g.ph==='res';
+    T('Şut '+(g.k+1)+'/'+g.tot,140,120,30,'#aaa');
+    T('Şutçu: '+nm(g.sh),330,170,34,C[g.sh]);
+    T('Kaleci: '+(g.kp<0?'Bilgisayar':nm(g.kp)),950,170,34,g.kp<0?'#ccc':C[g.kp]);
+    B(330,210,620,300,'#fff');B(340,220,600,290,'#164');
+    for(let i=1;i<3;i++)B(340+i*200,220,3,290,'#2a7');
+    const kx=340+(rev?g.keep:1)*200+100;
+    B(kx-40,330,80,140,rev?'#f80':'#fa0');
+    const bxp=rev?340+g.shot*200+100:640,byp=rev?300:580;
+    x.fillStyle='#fff';x.beginPath();x.arc(bxp,byp,24,0,7);x.fill();
+    if(rev)T(g.goal?'GOOOL!':'KURTARDI!',640,640,90,g.goal?'#4f4':'#f55');
+    else{
+      T(g.cs?'Şutçu seçti ✔':'Şutçu seçiyor...',330,690,30,'#ccc');
+      if(g.kp>=0)T(g.ck?'Kaleci seçti ✔':'Kaleci seçiyor...',950,690,30,'#ccc');
+      T(Math.ceil(g.left),1200,130,70,'#fd0');
+    }
+  }else if(S.m==='car'){
+    const ids=Object.keys(g.c),n=ids.length,sl=Math.floor(1240/n),pw=sl-20;
+    ids.forEach((id,j)=>{
+      const c=g.c[id],px=20+j*sl;
+      B(px,100,pw,600,'#333');
+      for(let k=0;k<8;k++){const dy=(k*75+c.d*1.4)%600;B(px+pw/2-3,100+dy,6,36,'#666')}
+      if(TR)TR.forEach(o=>{const sy=640-(o.y-c.d)*1.4;if(sy>110&&sy<690)B(px+o.x*pw-18,sy-18,36,36,'#e74c3c')});
+      const fl=c.stun>0&&Math.floor(Date.now()/100)%2;
+      if(!fl)B(px+c.x*pw-18,620,36,60,C[id]);
+      B(px,84,pw,10,'#222');B(px,84,pw*c.d/4000,10,C[id]);
+      if(c.fin)T('BİTTİ',px+pw/2,400,40,'#fff');
+    });
+    if(g.ph==='count')T(Math.ceil(g.cnt),640,380,200,'#fd0');
+  }else if(S.m==='tap'){
+    if(g.ph==='count'){T('Hazır!',640,250,70);T(Math.ceil(g.cnt),640,450,200,'#fd0')}
+    else{
+      T(Math.ceil(g.left),640,150,90,'#fd0');
+      Object.keys(g.n).forEach((id,j)=>{
+        const by=200+j*110;
+        B(60,by,Math.min(900,g.n[id]*8),80,C[id]);
+        T(nm(id)+'  '+g.n[id],1260,by+55,36,'#fff','right');
+      });
+    }
+  }else if(S.m==='res'){
+    T('Sonuç',640,150,90);
+    Object.keys(g.sc).sort((a,b)=>g.sc[b]-g.sc[a]).forEach((id,j)=>{
+      T((j+1)+'. '+nm(id)+'   +'+g.sc[id]+'   (toplam '+(S.pl[id]?S.pl[id].s:0)+')',640,270+j*90,48,C[id]);
+    });
+    T('Menü için telefondaki tuşa bas',640,680,30,'#aaa');
+  }
+}
+(function L(){draw();requestAnimationFrame(L)})();
+</script></body></html>
