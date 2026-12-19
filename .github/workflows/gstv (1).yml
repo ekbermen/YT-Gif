@@ -1,0 +1,931 @@
+name: GSTV APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Android projesi (gradle + manifest + logo)
+        run: |
+          mkdir -p android/app/src/main/java/com/gstv/app android/app/src/main/assets android/app/src/main/res/drawable
+          cd android
+
+          cat > settings.gradle <<'EOF_SET'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "GSTV"
+          include ":app"
+          EOF_SET
+
+          cat > build.gradle <<'EOF_ROOT'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_ROOT
+
+          cat > gradle.properties <<'EOF_PROP'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOF_PROP
+
+          cat > app/build.gradle <<'EOF_APP'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.gstv.app'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.gstv.app'
+              minSdk 24
+              targetSdk 34
+              versionCode 2
+              versionName '2.0'
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          EOF_APP
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF_MAN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="GSTV" android:icon="@drawable/ic_launcher" android:banner="@drawable/ic_launcher" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".ServerService" android:exported="false" android:foregroundServiceType="dataSync"/>
+            </application>
+          </manifest>
+          EOF_MAN
+
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_ICON'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#0B0B1A" android:pathData="M0,0h108v108h-108z"/>
+            <path android:strokeColor="#FFD24D" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M42,34L30,18"/>
+            <path android:strokeColor="#FFD24D" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M66,34L78,18"/>
+            <path android:fillColor="#2C3E90" android:pathData="M24,34h60a8,8 0 0 1 8,8v38a8,8 0 0 1 -8,8h-60a8,8 0 0 1 -8,-8v-38a8,8 0 0 1 8,-8z"/>
+            <path android:fillColor="#101035" android:pathData="M28,40h52a4,4 0 0 1 4,4v30a4,4 0 0 1 -4,4h-52a4,4 0 0 1 -4,-4v-30a4,4 0 0 1 4,-4z"/>
+            <path android:fillColor="#27AE60" android:pathData="M47,48l20,11l-20,11z"/>
+            <path android:fillColor="#FF4D4D" android:pathData="M30,88m-3,0a3,3 0 1 1 6,0a3,3 0 1 1 -6,0"/>
+            <path android:fillColor="#4DA6FF" android:pathData="M40,88m-3,0a3,3 0 1 1 6,0a3,3 0 1 1 -6,0"/>
+            <path android:fillColor="#4DFF88" android:pathData="M50,88m-3,0a3,3 0 1 1 6,0a3,3 0 1 1 -6,0"/>
+            <path android:fillColor="#FFD24D" android:pathData="M60,88m-3,0a3,3 0 1 1 6,0a3,3 0 1 1 -6,0"/>
+          </vector>
+          EOF_ICON
+
+      - name: Sunucu (uygulamanın içinde çalışan Java)
+        run: |
+          cd android/app/src/main/java/com/gstv/app
+
+          cat > GameServer.java <<'EOF_GS'
+          package com.gstv.app;
+
+          import android.content.Context;
+          import android.util.Base64;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.Inet4Address;
+          import java.net.InetAddress;
+          import java.net.InetSocketAddress;
+          import java.net.NetworkInterface;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.security.MessageDigest;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class GameServer {
+            static volatile boolean running = false;
+            static volatile boolean starting = false;
+            static volatile int port = 0;
+            static ServerSocket ss;
+            static Context ctx;
+            static ExecutorService pool;
+            static final List<Client> clients = new CopyOnWriteArrayList<>();
+            static final AtomicInteger nextId = new AtomicInteger(1);
+
+            static class Client {
+              Socket s;
+              OutputStream out;
+              int id;
+              boolean tv;
+
+              synchronized void sendFrame(int op, byte[] p) {
+                try {
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  b.write(0x80 | op);
+                  if (p.length < 126) {
+                    b.write(p.length);
+                  } else if (p.length < 65536) {
+                    b.write(126);
+                    b.write(p.length >> 8);
+                    b.write(p.length & 255);
+                  } else {
+                    b.write(127);
+                    for (int i = 7; i >= 0; i--) b.write((int) (((long) p.length >> (8 * i)) & 255));
+                  }
+                  b.write(p);
+                  out.write(b.toByteArray());
+                  out.flush();
+                } catch (Exception e) {
+                  close();
+                }
+              }
+
+              void send(String t) {
+                try { sendFrame(1, t.getBytes("UTF-8")); } catch (Exception e) { }
+              }
+
+              void close() {
+                try { s.close(); } catch (Exception e) { }
+              }
+            }
+
+            static synchronized void start(Context c) {
+              if (running || starting) return;
+              starting = true;
+              ctx = c.getApplicationContext();
+              pool = Executors.newCachedThreadPool();
+              new Thread(() -> {
+                ServerSocket srv = null;
+                for (int p = 8080; p < 8090 && srv == null; p++) {
+                  try {
+                    ServerSocket t = new ServerSocket();
+                    t.setReuseAddress(true);
+                    t.bind(new InetSocketAddress(p));
+                    srv = t;
+                    port = p;
+                  } catch (Exception e) { }
+                }
+                if (srv == null) { starting = false; return; }
+                ss = srv;
+                running = true;
+                starting = false;
+                while (running) {
+                  try {
+                    final Socket s = srv.accept();
+                    pool.execute(() -> handle(s));
+                  } catch (Exception e) {
+                    break;
+                  }
+                }
+                running = false;
+              }).start();
+            }
+
+            static synchronized void stop() {
+              running = false;
+              starting = false;
+              try { if (ss != null) ss.close(); } catch (Exception e) { }
+              for (Client c : clients) c.close();
+              clients.clear();
+              if (pool != null) pool.shutdownNow();
+            }
+
+            static int pads() {
+              int n = 0;
+              for (Client c : clients) if (!c.tv) n++;
+              return n;
+            }
+
+            static List<String> ips() {
+              List<String> r = new ArrayList<>();
+              try {
+                for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                  if (!n.isUp() || n.isLoopback()) continue;
+                  for (InetAddress a : Collections.list(n.getInetAddresses())) {
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) r.add(a.getHostAddress());
+                  }
+                }
+              } catch (Exception e) { }
+              return r;
+            }
+
+            static String readLine(InputStream in) throws IOException {
+              StringBuilder sb = new StringBuilder();
+              int c;
+              while ((c = in.read()) >= 0) {
+                if (c == '\n') break;
+                if (c != '\r') sb.append((char) c);
+              }
+              if (c < 0 && sb.length() == 0) return null;
+              return sb.toString();
+            }
+
+            static void readFully(InputStream in, byte[] b, int n) throws IOException {
+              int o = 0;
+              while (o < n) {
+                int r = in.read(b, o, n - o);
+                if (r < 0) throw new IOException("eof");
+                o += r;
+              }
+            }
+
+            static byte[] asset(String n) throws IOException {
+              InputStream i = ctx.getAssets().open(n);
+              ByteArrayOutputStream b = new ByteArrayOutputStream();
+              byte[] buf = new byte[8192];
+              int r;
+              while ((r = i.read(buf)) > 0) b.write(buf, 0, r);
+              i.close();
+              return b.toByteArray();
+            }
+
+            static void handle(Socket s) {
+              try {
+                s.setTcpNoDelay(true);
+                InputStream in = new java.io.BufferedInputStream(s.getInputStream());
+                String line = readLine(in);
+                if (line == null) { s.close(); return; }
+                String[] rq = line.split(" ");
+                String path = rq.length > 1 ? rq[1] : "/";
+                int qi = path.indexOf('?');
+                if (qi >= 0) path = path.substring(0, qi);
+                Map<String, String> h = new HashMap<>();
+                String l;
+                while ((l = readLine(in)) != null && l.length() > 0) {
+                  int c = l.indexOf(':');
+                  if (c > 0) h.put(l.substring(0, c).trim().toLowerCase(), l.substring(c + 1).trim());
+                }
+                OutputStream out = s.getOutputStream();
+                if ("websocket".equalsIgnoreCase(h.get("upgrade")) && path.equals("/ws")) {
+                  ws(s, in, out, h.get("sec-websocket-key"));
+                  return;
+                }
+                byte[] body;
+                int code = 200;
+                if (path.equals("/tv")) body = asset("tv.html");
+                else if (path.equals("/kol")) body = asset("kol.html");
+                else if (path.equals("/ping")) body = "ok".getBytes();
+                else if (path.equals("/")) body = "<meta charset=utf-8><meta name=viewport content='width=device-width'><body style='background:#111;color:#fff;font:26px sans-serif;text-align:center;padding:40px'><h1>GSTV</h1><p><a href=/tv style=color:#6f6>/tv</a> &nbsp; <a href=/kol style=color:#6f6>/kol</a></p>".getBytes("UTF-8");
+                else { body = "404".getBytes(); code = 404; }
+                out.write(("HTTP/1.1 " + code + " OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + body.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes());
+                out.write(body);
+                out.flush();
+                s.close();
+              } catch (Exception e) {
+                try { s.close(); } catch (Exception x) { }
+              }
+            }
+
+            static void ws(Socket s, InputStream in, OutputStream out, String key) throws Exception {
+              String acc = Base64.encodeToString(MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("UTF-8")), Base64.NO_WRAP);
+              out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + "\r\n\r\n").getBytes());
+              out.flush();
+              Client c = new Client();
+              c.s = s;
+              c.out = out;
+              c.id = nextId.getAndIncrement();
+              clients.add(c);
+              try {
+                while (running) {
+                  String m = readFrame(in, c);
+                  if (m == null) break;
+                  onMsg(c, m);
+                }
+              } catch (Exception e) { }
+              clients.remove(c);
+              c.close();
+              if (!c.tv) {
+                for (Client t : clients) if (t.tv) t.send("{\"from\":" + c.id + ",\"left\":1}");
+              }
+            }
+
+            static String readFrame(InputStream in, Client c) throws IOException {
+              while (true) {
+                int b0 = in.read();
+                if (b0 < 0) return null;
+                int b1 = in.read();
+                if (b1 < 0) return null;
+                int op = b0 & 15;
+                boolean mask = (b1 & 128) != 0;
+                long len = b1 & 127;
+                if (len == 126) {
+                  len = (in.read() << 8) | in.read();
+                } else if (len == 127) {
+                  len = 0;
+                  for (int i = 0; i < 8; i++) len = (len << 8) | in.read();
+                }
+                byte[] mk = new byte[4];
+                if (mask) readFully(in, mk, 4);
+                if (len > 1000000) return null;
+                byte[] p = new byte[(int) len];
+                readFully(in, p, (int) len);
+                if (mask) for (int i = 0; i < p.length; i++) p[i] ^= mk[i & 3];
+                if (op == 8) return null;
+                if (op == 9) { c.sendFrame(10, p); continue; }
+                if (op == 1 || op == 0) return new String(p, "UTF-8");
+              }
+            }
+
+            static void onMsg(Client c, String m) {
+              if (m.equals("TV")) {
+                c.tv = true;
+                for (Client o : clients) if (!o.tv) o.send("{\"t\":\"rejoin\"}");
+                return;
+              }
+              if (c.tv) {
+                if (m.startsWith("B")) {
+                  String j = m.substring(1);
+                  for (Client o : clients) if (!o.tv) o.send(j);
+                } else if (m.startsWith("T")) {
+                  int k = m.indexOf(':');
+                  if (k < 0) return;
+                  try {
+                    int id = Integer.parseInt(m.substring(1, k));
+                    String j = m.substring(k + 1);
+                    for (Client o : clients) if (o.id == id) o.send(j);
+                  } catch (Exception e) { }
+                }
+              } else {
+                String w = "{\"from\":" + c.id + ",\"msg\":" + m + "}";
+                for (Client o : clients) if (o.tv) o.send(w);
+              }
+            }
+          }
+          EOF_GS
+
+          cat > ServerService.java <<'EOF_SV'
+          package com.gstv.app;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.net.wifi.WifiManager;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          public class ServerService extends Service {
+            PowerManager.WakeLock wl;
+            WifiManager.WifiLock wfl;
+
+            @Override
+            public int onStartCommand(Intent i, int f, int id) {
+              String ch = "gstv";
+              if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel c = new NotificationChannel(ch, "GSTV", NotificationManager.IMPORTANCE_LOW);
+                ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(c);
+              }
+              Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, ch) : new Notification.Builder(this);
+              b.setContentTitle("GSTV sunucusu çalışıyor").setSmallIcon(android.R.drawable.ic_media_play);
+              Notification n = b.build();
+              if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+              else startForeground(1, n);
+              try {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gstv:srv");
+                wl.acquire();
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                wfl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "gstv");
+                wfl.acquire();
+              } catch (Exception e) { }
+              GameServer.start(this);
+              return START_STICKY;
+            }
+
+            @Override
+            public void onDestroy() {
+              GameServer.stop();
+              try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception e) { }
+              try { if (wfl != null && wfl.isHeld()) wfl.release(); } catch (Exception e) { }
+              super.onDestroy();
+            }
+
+            @Override
+            public IBinder onBind(Intent i) { return null; }
+          }
+          EOF_SV
+
+          cat > MainActivity.java <<'EOF_MA'
+          package com.gstv.app;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import java.util.List;
+
+          public class MainActivity extends Activity {
+            Button b;
+            TextView info;
+            Handler h = new Handler(Looper.getMainLooper());
+
+            Runnable tick = new Runnable() {
+              @Override
+              public void run() {
+                boolean r = GameServer.running;
+                boolean w = r || GameServer.starting;
+                b.setText(w ? (r ? "DURDUR" : "AÇILIYOR...") : "BAŞLAT");
+                b.setBackgroundColor(w ? Color.rgb(192, 57, 43) : Color.rgb(39, 174, 96));
+                if (r) {
+                  StringBuilder sb = new StringBuilder("Sunucu AÇIK ✔\nAynı Wi-Fi'ye bağlı cihazlardan aç:\n\n");
+                  List<String> ips = GameServer.ips();
+                  if (ips.isEmpty()) sb.append("IP bulunamadı. Wi-Fi veya hotspot aç.\n");
+                  for (String ip : ips) {
+                    sb.append("TV tarayıcısı:\nhttp://").append(ip).append(":").append(GameServer.port).append("/tv\n\n");
+                    sb.append("Telefon kumandası:\nhttp://").append(ip).append(":").append(GameServer.port).append("/kol\n\n");
+                  }
+                  sb.append("Bağlı kumanda: ").append(GameServer.pads());
+                  info.setText(sb.toString());
+                } else {
+                  info.setText("Ortadaki tuşa bas. Sunucu bu cihazda açılır ve adresler burada görünür.");
+                }
+                h.postDelayed(this, 1000);
+              }
+            };
+
+            @Override
+            protected void onCreate(Bundle s) {
+              super.onCreate(s);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+              float d = getResources().getDisplayMetrics().density;
+
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              root.setGravity(Gravity.CENTER_HORIZONTAL);
+              root.setBackgroundColor(Color.rgb(11, 11, 26));
+              root.setPadding((int) (24 * d), (int) (24 * d), (int) (24 * d), (int) (24 * d));
+
+              ImageView iv = new ImageView(this);
+              iv.setImageResource(R.drawable.ic_launcher);
+              root.addView(iv, new LinearLayout.LayoutParams((int) (88 * d), (int) (88 * d)));
+
+              TextView t = new TextView(this);
+              t.setText("GSTV");
+              t.setTextSize(36);
+              t.setTextColor(Color.WHITE);
+              t.setGravity(Gravity.CENTER);
+              root.addView(t);
+
+              b = new Button(this);
+              b.setTextSize(30);
+              b.setTextColor(Color.WHITE);
+              b.setOnClickListener(v -> toggle());
+              LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, (int) (160 * d));
+              bp.setMargins(0, (int) (16 * d), 0, 0);
+              root.addView(b, bp);
+
+              ScrollView sv = new ScrollView(this);
+              info = new TextView(this);
+              info.setTextSize(20);
+              info.setTextColor(Color.WHITE);
+              info.setPadding(0, (int) (16 * d), 0, 0);
+              sv.addView(info);
+              root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+              setContentView(root);
+            }
+
+            void toggle() {
+              Intent i = new Intent(this, ServerService.class);
+              if (GameServer.running || GameServer.starting) {
+                stopService(i);
+              } else if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(i);
+              } else {
+                startService(i);
+              }
+            }
+
+            @Override
+            protected void onResume() {
+              super.onResume();
+              h.post(tick);
+            }
+
+            @Override
+            protected void onPause() {
+              super.onPause();
+              h.removeCallbacks(tick);
+            }
+          }
+          EOF_MA
+
+      - name: Oyun sayfaları (assets)
+        run: |
+          cd android/app/src/main/assets
+
+          cat > tv.html <<'EOF_TV'
+          <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GSTV TV</title></head>
+          <body style="margin:0;background:#0b0b1a;overflow:hidden"><canvas id="c" width="1280" height="720" style="width:100vw;height:100vh;display:block"></canvas>
+          <script>
+          // ===== TV = oyun motoru. Sunucu sadece mesaj aktarır. =====
+          const x=document.getElementById('c').getContext('2d');
+          const C=['#ff4d4d','#4da6ff','#4dff88','#ffd24d'],OC=['#c0392b','#2980b9','#27ae60','#d68910'];
+          const GAMES=[['quiz','Bilgi Yarışması'],['pen','Penaltı'],['car','Araba Yarışı'],['tap','Hızlı Tık']];
+          const QS=[
+          ["Türkiye'nin başkenti neresidir?",["İstanbul","Ankara","İzmir","Bursa"],1],
+          ["Dünyanın en büyük okyanusu hangisidir?",["Atlas","Hint","Pasifik","Arktik"],2],
+          ["Bir futbol takımı sahada kaç kişiyle oynar?",["9","10","11","12"],2],
+          ["7 x 8 kaçtır?",["54","56","58","64"],1],
+          ["Güneş sistemindeki en büyük gezegen?",["Satürn","Jüpiter","Neptün","Mars"],1],
+          ["Hangisi bir sebzedir?",["Elma","Armut","Havuç","Kiraz"],2],
+          ["İstanbul Boğazı hangi denizleri birbirine bağlar?",["Karadeniz-Marmara","Ege-Akdeniz","Marmara-Ege","Karadeniz-Akdeniz"],0],
+          ["Suyun kimyasal formülü nedir?",["CO2","H2O","O2","NaCl"],1],
+          ["Mona Lisa tablosunu kim yapmıştır?",["Michelangelo","Da Vinci","Picasso","Van Gogh"],1],
+          ["Nil nehri hangi kıtadadır?",["Asya","Afrika","Avrupa","Amerika"],1],
+          ["Üçgenin iç açıları toplamı kaç derecedir?",["90","180","270","360"],1],
+          ["Ay'a ilk ayak basan insan kimdir?",["Yuri Gagarin","Neil Armstrong","Alan Shepard","Michael Collins"],1],
+          ["Türkiye'nin en yüksek dağı hangisidir?",["Erciyes","Uludağ","Ağrı","Palandöken"],2]
+          ];
+          const players=[null,null,null,null];
+          let G={m:'menu'},S=null,TR=null,lastPush=0,ws=null;
+          const now=()=>Date.now();
+          const act=()=>players.map((p,i)=>p?i:-1).filter(i=>i>=0);
+          const rnd3=()=>Math.floor(Math.random()*3);
+          const shuf=a=>a.map(v=>[Math.random(),v]).sort((p,q)=>p[0]-q[0]).map(v=>v[1]);
+          const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+          function out(s){if(ws&&ws.readyState===1)ws.send(s)}
+          function to(id,o){out('T'+id+':'+JSON.stringify(o))}
+          function con(){
+            ws=new WebSocket('ws://'+location.host+'/ws');
+            ws.onopen=()=>{ws.send('TV');push()};
+            ws.onmessage=e=>{
+              let m;try{m=JSON.parse(e.data)}catch(err){return}
+              if(m.left)leave(m.from);else if(m.msg)onMsg(m.from,m.msg);
+            };
+            ws.onclose=()=>setTimeout(con,1500);
+          }
+          function slotOf(id){return players.findIndex(p=>p&&p.id===id)}
+          function leave(id){
+            const s=slotOf(id);
+            if(s>=0){players[s]=null;if(!act().length)G={m:'menu'};push()}
+          }
+          function pk(){
+            const a=act();
+            if(G.m!=='pen'||a.length<2)return -1;
+            return a[(a.indexOf(G.seq[G.k])+1)%a.length];
+          }
+          function GV(){
+            const t=now(),el=t-(G.st||t);
+            if(G.m==='menu')return {list:GAMES.map(g=>g[1])};
+            if(G.m==='quiz'){
+              const q=G.o[G.i],an={};
+              act().forEach(s=>{an[s]=G.an[s]!==undefined});
+              return {i:G.i,tot:G.o.length,q:q[0],opts:q[1],ph:G.ph,left:Math.max(0,10-el/1000),an:an,ok:G.ph==='rev'?q[2]:-1};
+            }
+            if(G.m==='pen'){
+              const rev=G.ph==='res';
+              return {k:G.k,tot:G.seq.length,sh:G.seq[G.k],kp:pk(),ph:G.ph,left:Math.max(0,6-el/1000),shot:rev?G.cs:-1,keep:rev?G.ck:-1,goal:G.goal,cs:G.cs!==null,ck:G.ck!==null};
+            }
+            if(G.m==='car')return {ph:G.ph,cnt:Math.max(0,3.5-el/1000),c:G.c,win:G.win===undefined?null:G.win};
+            if(G.m==='tap')return {ph:G.ph,cnt:Math.max(0,3.5-el/1000),left:Math.max(0,10-el/1000),n:G.n};
+            if(G.m==='res')return {sc:G.sc};
+            return {};
+          }
+          function view(){
+            return {m:G.m,pl:players.map((p,i)=>p?{n:p.n,s:p.s,c:C[i]}:null),g:GV()};
+          }
+          function push(){
+            lastPush=now();
+            S=view();
+            out('B'+JSON.stringify(S));
+          }
+          function finish(sc){
+            act().forEach(s=>{sc[s]=sc[s]||0;players[s].s+=sc[s]});
+            G={m:'res',sc:sc};
+            push();
+          }
+          function start(g){
+            const a=act();
+            if(!a.length)return;
+            const t=now();
+            if(g==='quiz'){
+              G={m:'quiz',i:0,o:shuf(QS).slice(0,8),ph:'ask',st:t,an:{},sc:{}};
+            }else if(g==='pen'){
+              const seq=[];
+              for(let r=0;r<3;r++)a.forEach(s=>seq.push(s));
+              G={m:'pen',seq:seq,k:0,ph:'pick',st:t,cs:null,ck:null,sc:{}};
+            }else if(g==='car'){
+              const tr=[];
+              for(let y=300;y<4000;y+=100){
+                tr.push({y:y,x:.15+Math.random()*.7});
+                if(Math.random()<.5)tr.push({y:y+40,x:.15+Math.random()*.7});
+              }
+              G={m:'car',tr:tr,st:t,ph:'count',c:{}};
+              TR=tr;
+              a.forEach(s=>{G.c[s]={x:.5,d:0,stun:0,v:0,fin:0,in:0,h:{}}});
+            }else if(g==='tap'){
+              G={m:'tap',st:t,ph:'count',n:{}};
+              a.forEach(s=>{G.n[s]=0});
+            }else return;
+            push();
+          }
+          function onMsg(id,m){
+            if(m.t==='join'){
+              let s=slotOf(id);
+              if(s<0)s=players.findIndex(p=>!p);
+              if(s<0){to(id,{full:1});return}
+              players[s]={id:id,n:String(m.n||'Oyuncu').slice(0,12),s:players[s]?players[s].s:0};
+              to(id,{you:s});
+              push();
+              return;
+            }
+            const s=slotOf(id);
+            if(s<0)return;
+            if(m.t==='pick'&&G.m==='menu'){if(GAMES[m.g])start(GAMES[m.g][0])}
+            else if(m.t==='menu'&&G.m==='res'){G={m:'menu'};push()}
+            else if(m.t==='a'&&G.m==='quiz'&&G.ph==='ask'&&G.an[s]===undefined){G.an[s]={v:clamp(m.v|0,0,3),t:now()-G.st};push()}
+            else if(m.t==='d'&&G.m==='pen'&&G.ph==='pick'){
+              if(s===G.seq[G.k]&&G.cs===null)G.cs=clamp(m.v|0,0,2);
+              else if(s===pk()&&G.ck===null)G.ck=clamp(m.v|0,0,2);
+              push();
+            }
+            else if(m.t==='s'&&G.m==='car'&&G.c[s])G.c[s].in=clamp(+m.v||0,-1,1);
+            else if(m.t==='tap'&&G.m==='tap'&&G.ph==='go'&&G.n[s]!==undefined)G.n[s]++;
+          }
+          setInterval(()=>{
+            const t=now(),a=act();
+            if(G.m!=='menu'&&G.m!=='res'&&!a.length){G={m:'menu'};push();return}
+            if(G.m==='quiz'){
+              const el=t-G.st;
+              if(G.ph==='ask'){
+                if(el>10000||a.every(s=>G.an[s]!==undefined)){
+                  const q=G.o[G.i];
+                  a.forEach(s=>{
+                    const u=G.an[s];
+                    if(u&&u.v===q[2])G.sc[s]=(G.sc[s]||0)+Math.max(300,1000-Math.round(u.t/10));
+                  });
+                  G.ph='rev';G.st=t;push();
+                }
+              }else if(el>3000){
+                if(++G.i>=G.o.length)finish(G.sc);
+                else{G.ph='ask';G.st=t;G.an={};push()}
+              }
+            }else if(G.m==='pen'){
+              const s=G.seq[G.k],k=pk(),el=t-G.st;
+              if(G.ph==='pick'){
+                if(el>6000||(G.cs!==null&&(k<0||G.ck!==null))){
+                  if(G.cs===null)G.cs=rnd3();
+                  if(G.ck===null)G.ck=rnd3();
+                  G.goal=G.cs!==G.ck;
+                  if(G.goal)G.sc[s]=(G.sc[s]||0)+1;
+                  else if(k>=0)G.sc[k]=(G.sc[k]||0)+1;
+                  G.ph='res';G.st=t;push();
+                }
+              }else if(el>2800){
+                if(++G.k>=G.seq.length)finish(G.sc);
+                else{G.ph='pick';G.st=t;G.cs=null;G.ck=null;push()}
+              }
+            }else if(G.m==='car'){
+              const el=t-G.st;
+              if(G.ph==='count'){
+                if(el>3500){G.ph='go';G.st=t}
+              }else if(G.ph==='go'){
+                let all=true;
+                for(const s in G.c){
+                  const c=G.c[s];
+                  if(c.fin)continue;
+                  all=false;
+                  c.x=Math.min(.9,Math.max(.1,c.x+c.in*.9*.05));
+                  if(c.stun>0){c.stun-=.05;c.v=0}else c.v=Math.min(130,c.v+90*.05);
+                  c.d+=c.v*.05;
+                  for(const o of G.tr){
+                    if(!c.h[o.y]&&Math.abs(o.y-c.d)<14&&Math.abs(o.x-c.x)<.11){c.h[o.y]=1;c.stun=1;c.v=0}
+                  }
+                  if(c.d>=4000){c.fin=t-G.st;c.d=4000;if(G.win===undefined)G.win=s}
+                }
+                if(all||el>70000){
+                  const sc={};
+                  for(const s in G.c)sc[s]=Math.round(G.c[s].d/10)+(s===G.win?100:0);
+                  finish(sc);
+                  return;
+                }
+              }
+            }else if(G.m==='tap'){
+              const el=t-G.st;
+              if(G.ph==='count'){
+                if(el>3500){G.ph='go';G.st=t}
+              }else if(el>10000){
+                const sc={};
+                for(const s in G.n)sc[s]=G.n[s];
+                finish(sc);
+                return;
+              }
+            }
+            if(G.m==='car'||G.m==='tap'||t-lastPush>250)push();
+          },50);
+          // ===== Çizim =====
+          function T(t,px,py,sz,col,al){x.font='bold '+sz+'px sans-serif';x.fillStyle=col||'#fff';x.textAlign=al||'center';x.fillText(t,px,py)}
+          function B(px,py,w,h,col){x.fillStyle=col;x.fillRect(px,py,w,h)}
+          function nm(s){return S.pl[s]?S.pl[s].n:'?'}
+          function draw(){
+            x.globalAlpha=1;B(0,0,1280,720,'#0b0b1a');
+            if(!S)return;
+            const g=S.g;
+            for(let i=0;i<4;i++){
+              const p=S.pl[i],bx=20+i*312;
+              B(bx,10,296,56,p?p.c:'#222');
+              T(p?p.n+'  '+p.s:'boş',bx+148,48,28,p?'#000':'#666');
+              if(S.m==='quiz'&&g.an&&g.an[i])T('✔',bx+270,48,30,'#000');
+            }
+            if(S.m==='menu'){
+              T('GSTV',640,200,120);
+              g.list.forEach((n,i)=>{const bx=60+(i%2)*600,by=250+Math.floor(i/2)*150;B(bx,by,560,130,'#222a55');T((i+1)+'. '+n,bx+280,by+82,44)});
+              T('Telefondan aç: '+location.host+'/kol',640,610,36,'#8f8');
+              T(S.pl.some(p=>p)?'Oyunu telefondan seç':'Oyuncu bekleniyor...',640,670,30,'#aaa');
+            }else if(S.m==='quiz'){
+              T('Soru '+(g.i+1)+'/'+g.tot,140,120,30,'#aaa');
+              T(Math.ceil(g.left),1200,130,70,'#fd0');
+              T(g.q,640,210,40);
+              g.opts.forEach((o,i)=>{
+                const bx=60+(i%2)*600,by=260+Math.floor(i/2)*190;
+                x.globalAlpha=(g.ok>=0&&g.ok!==i)?.3:1;
+                B(bx,by,560,160,OC[i]);
+                if(g.ok===i){x.lineWidth=8;x.strokeStyle='#fff';x.strokeRect(bx,by,560,160)}
+                T('ABCD'[i]+': '+o,bx+280,by+95,38);
+                x.globalAlpha=1;
+              });
+            }else if(S.m==='pen'){
+              const rev=g.ph==='res';
+              T('Şut '+(g.k+1)+'/'+g.tot,140,120,30,'#aaa');
+              T('Şutçu: '+nm(g.sh),330,170,34,C[g.sh]);
+              T('Kaleci: '+(g.kp<0?'Bilgisayar':nm(g.kp)),950,170,34,g.kp<0?'#ccc':C[g.kp]);
+              B(330,210,620,300,'#fff');B(340,220,600,290,'#164');
+              for(let i=1;i<3;i++)B(340+i*200,220,3,290,'#2a7');
+              const kx=340+(rev?g.keep:1)*200+100;
+              B(kx-40,330,80,140,rev?'#f80':'#fa0');
+              const bxp=rev?340+g.shot*200+100:640,byp=rev?300:580;
+              x.fillStyle='#fff';x.beginPath();x.arc(bxp,byp,24,0,7);x.fill();
+              if(rev)T(g.goal?'GOOOL!':'KURTARDI!',640,640,90,g.goal?'#4f4':'#f55');
+              else{
+                T(g.cs?'Şutçu seçti ✔':'Şutçu seçiyor...',330,690,30,'#ccc');
+                if(g.kp>=0)T(g.ck?'Kaleci seçti ✔':'Kaleci seçiyor...',950,690,30,'#ccc');
+                T(Math.ceil(g.left),1200,130,70,'#fd0');
+              }
+            }else if(S.m==='car'){
+              const ids=Object.keys(g.c),n=ids.length,sl=Math.floor(1240/n),pw=sl-20;
+              ids.forEach((id,j)=>{
+                const c=g.c[id],px=20+j*sl;
+                B(px,100,pw,600,'#333');
+                for(let k=0;k<8;k++){const dy=(k*75+c.d*1.4)%600;B(px+pw/2-3,100+dy,6,36,'#666')}
+                if(TR)TR.forEach(o=>{const sy=640-(o.y-c.d)*1.4;if(sy>110&&sy<690)B(px+o.x*pw-18,sy-18,36,36,'#e74c3c')});
+                const fl=c.stun>0&&Math.floor(Date.now()/100)%2;
+                if(!fl)B(px+c.x*pw-18,620,36,60,C[id]);
+                B(px,84,pw,10,'#222');B(px,84,pw*c.d/4000,10,C[id]);
+                if(c.fin)T('BİTTİ',px+pw/2,400,40,'#fff');
+              });
+              if(g.ph==='count')T(Math.ceil(g.cnt),640,380,200,'#fd0');
+            }else if(S.m==='tap'){
+              if(g.ph==='count'){T('Hazır!',640,250,70);T(Math.ceil(g.cnt),640,450,200,'#fd0')}
+              else{
+                T(Math.ceil(g.left),640,150,90,'#fd0');
+                Object.keys(g.n).forEach((id,j)=>{
+                  const by=200+j*110;
+                  B(60,by,Math.min(900,g.n[id]*8),80,C[id]);
+                  T(nm(id)+'  '+g.n[id],1260,by+55,36,'#fff','right');
+                });
+              }
+            }else if(S.m==='res'){
+              T('Sonuç',640,150,90);
+              Object.keys(g.sc).sort((a,b)=>g.sc[b]-g.sc[a]).forEach((id,j)=>{
+                T((j+1)+'. '+nm(id)+'   +'+g.sc[id]+'   (toplam '+(S.pl[id]?S.pl[id].s:0)+')',640,270+j*90,48,C[id]);
+              });
+              T('Menü için telefondaki tuşa bas',640,680,30,'#aaa');
+            }
+            if(!ws||ws.readyState!==1)T('Bağlantı yok',640,710,22,'#f55');
+          }
+          S=view();
+          con();
+          (function L(){draw();requestAnimationFrame(L)})();
+          </script></body></html>
+          EOF_TV
+
+          cat > kol.html <<'EOF_KOL'
+          <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>GSTV Kol</title>
+          <style>
+          *{box-sizing:border-box;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+          body{margin:0;background:#0b0b1a;color:#fff;font:bold 22px sans-serif;height:100vh;display:flex;flex-direction:column}
+          #top{padding:12px;text-align:center;font-size:20px}
+          #m{flex:1;display:flex;flex-direction:column;gap:12px;padding:12px}
+          button,input{font:inherit;color:#fff;border:0;border-radius:18px;padding:18px}
+          button{flex:1;background:#2c3e90}
+          button:active{filter:brightness(1.6)}
+          button:disabled{opacity:.4}
+          input{background:#222;text-align:center;flex:none}
+          </style></head><body>
+          <div id="top">GSTV Kol</div><div id="m"></div>
+          <script>
+          const OC=['#c0392b','#2980b9','#27ae60','#d68910'];
+          let me=-1,S=null,ws,last='',mine=-1,lastQ=-1,name=localStorage.getItem('gn')||'';
+          const $=id=>document.getElementById(id);
+          function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+          function con(){
+            ws=new WebSocket('ws://'+location.host+'/ws');
+            ws.onopen=()=>{if(name)send({t:'join',n:name})};
+            ws.onmessage=e=>{
+              const m=JSON.parse(e.data);
+              if(m.t==='rejoin'){if(name)send({t:'join',n:name})}
+              else if(m.you!==undefined){me=m.you;render()}
+              else if(m.full){last='';$('m').innerHTML='<p style="text-align:center">Oda dolu (en fazla 4 oyuncu)</p>'}
+              else if(m.m){S=m;render()}
+            };
+            ws.onclose=()=>{me=-1;setTimeout(con,1500)};
+          }
+          con();
+          function go(){name=$('nm').value.trim()||'Oyuncu';localStorage.setItem('gn',name);send({t:'join',n:name});render()}
+          function pk(i){send({t:'pick',g:i})}
+          function an(i){mine=i;send({t:'a',v:i})}
+          function dr(i){send({t:'d',v:i})}
+          function st(v){send({t:'s',v:v})}
+          function tp(){send({t:'tap'});if(navigator.vibrate)navigator.vibrate(15)}
+          function mn(){send({t:'menu'})}
+          function render(){
+            let h='';
+            if(!name){h='<input id="nm" placeholder="Adın" maxlength="12"><button onclick="go()">Katıl</button>'}
+            else if(me<0||!S){h='<p style="text-align:center">Bağlanıyor... TV sayfası açık mı?</p>'}
+            else{
+              const g=S.g;
+              $('top').textContent=S.pl[me]?S.pl[me].n+' • '+S.pl[me].s:'GSTV';
+              if(S.m==='menu'){
+                h=g.list.map((n,i)=>'<button onclick="pk('+i+')">'+n+'</button>').join('');
+              }else if(S.m==='quiz'){
+                if(g.i!==lastQ){lastQ=g.i;mine=-1}
+                const done=g.an[me];
+                h='<div style="text-align:center">'+(g.ph==='rev'?(mine===g.ok?'Doğru! 🎉':'Sıradaki soru...'):(done?'Cevap alındı ✔':g.q))+'</div>';
+                h+=[0,1,2,3].map(i=>'<button style="background:'+OC[i]+';'+(done&&mine!==i?'opacity:.35':'')+'" '+(done||g.ph==='rev'?'disabled':'')+' onclick="an('+i+')">'+'ABCD'[i]+'<br><small>'+g.opts[i]+'</small></button>').join('');
+              }else if(S.m==='pen'){
+                const sh=g.sh===me,kp=g.kp===me;
+                if(g.ph==='res')h='<p style="text-align:center;font-size:34px">'+(g.goal?'GOL!':'KURTARDI!')+'</p>';
+                else if(sh||kp){
+                  const dn=sh?g.cs:g.ck;
+                  h='<div style="text-align:center">'+(sh?'ŞUT ÇEK! Nereye?':'KALECİ! Nereye atlarsın?')+'</div>';
+                  h+=dn?'<p style="text-align:center">Seçildi ✔</p>':['◀ SOL','▲ ORTA','SAĞ ▶'].map((n,i)=>'<button onclick="dr('+i+')">'+n+'</button>').join('');
+                }else h='<p style="text-align:center">İzle... Şut '+(g.k+1)+'/'+g.tot+'</p>';
+              }else if(S.m==='car'){
+                h='<div style="display:flex;gap:12px;flex:1"><button style="background:#c0392b;font-size:48px" onpointerdown="st(-1)" onpointerup="st(0)" onpointercancel="st(0)" onpointerleave="st(0)" oncontextmenu="return false">◀</button><button style="background:#2980b9;font-size:48px" onpointerdown="st(1)" onpointerup="st(0)" onpointercancel="st(0)" onpointerleave="st(0)" oncontextmenu="return false">▶</button></div>';
+              }else if(S.m==='tap'){
+                h='<button style="font-size:50px;background:#27ae60" onpointerdown="tp()">TIK TIK!</button>';
+              }else if(S.m==='res'){
+                h='<p style="text-align:center;font-size:34px">+'+(g.sc[me]||0)+' puan</p><button onclick="mn()">Menüye dön</button>';
+              }
+            }
+            if(h!==last){last=h;$('m').innerHTML=h}
+          }
+          render();
+          </script></body></html>
+          EOF_KOL
+
+      - name: APK derle
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GSTV-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
